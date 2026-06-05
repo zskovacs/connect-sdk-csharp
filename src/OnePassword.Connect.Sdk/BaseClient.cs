@@ -1,10 +1,20 @@
-﻿namespace OnePassword.Connect.Sdk;
+namespace OnePassword.Connect.Sdk;
 
 /// <summary>
 /// The base class for interacting with 1Password Connect API.
 /// </summary>
 public partial class BaseClient
 {
+    /// <summary>
+    /// API paths that are served at the root of the Connect server and must not be prefixed with the API version.
+    /// </summary>
+    private readonly string[] RootPaths = { "health", "heartbeat", "metrics" };
+
+    /// <summary>
+    /// The version-less server URL (e.g. "http://localhost:8080"), used to build root paths that bypass the API version.
+    /// </summary>
+    private string _serverUrl;
+
     /// <summary>
     /// Initializes a new instance of the <see cref="BaseClient"/> class.
     /// </summary>
@@ -24,7 +34,8 @@ public partial class BaseClient
     {
         if(options is null)
             throw new ArgumentNullException(nameof(options));
-        
+
+        _serverUrl = options.BaseUrl;
         BaseUrl = options.BaseUrl + '/' + options.Version + '/';
     }
 
@@ -37,9 +48,33 @@ public partial class BaseClient
     {
         if(options is null)
             throw new ArgumentNullException(nameof(options));
-        
+
         _httpClient = httpClient ?? CreateHttpClientWithRetryHandler(options);
+        _serverUrl = options.BaseUrl;
         BaseUrl = options.BaseUrl + '/' + options.Version + '/';
+    }
+
+    /// <summary>
+    /// NSwag extension hook invoked before each request URL is finalized. The Connect server serves
+    /// <c>health</c>, <c>heartbeat</c> and <c>metrics</c> at the root rather than under the API version,
+    /// so this rebuilds those requests from the version-less server URL.
+    /// </summary>
+    partial void PrepareRequest(HttpClient client, HttpRequestMessage request, System.Text.StringBuilder urlBuilder)
+    {
+        if (string.IsNullOrEmpty(_serverUrl))
+            return;
+
+        var url = urlBuilder.ToString();
+
+        foreach (var path in RootPaths)
+        {
+            if (url.EndsWith("/" + path, StringComparison.OrdinalIgnoreCase))
+            {
+                urlBuilder.Clear();
+                urlBuilder.Append(_serverUrl).Append('/').Append(path);
+                return;
+            }
+        }
     }
 
     private static HttpClient CreateHttpClientWithRetryHandler(BaseClientOptions options)
